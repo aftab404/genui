@@ -1,65 +1,130 @@
-import Image from "next/image";
+"use client";
 
-export default function Home() {
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from "@/components/ui/card";
+import { Textarea } from "@/components/ui/textarea";
+
+
+export default function Page() {
+
+  const [response, setResponse] = useState<string>("");
+  const [input, setInput] = useState<string>("");
+  const [status, setStatus] = useState<"idle" | "streaming" | "done" | "error">("idle");
+  const [error, setError] = useState<string>("");
+
+  useEffect(() => {
+    fetch('http://localhost:3001/chat', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json'
+      },
+      body: JSON.stringify({ input: "hello" })
+    })
+    .then(res => res.json())
+    .then(data => console.log(data.output))
+  }, [input])
+
+  const canSubmit = useMemo(() => input.trim().length > 0 && status !== "streaming", [input, status]);
+
+  const clearAll = useCallback(() => {
+    setInput("");
+    setResponse("");
+    setError("");
+    setStatus("idle");
+  }, []);
+
+  const submit = useCallback(async () => {
+    if (!input.trim() || status === "streaming") return;
+
+    setError("");
+    setResponse("");
+    setStatus("streaming");
+
+    try {
+      const res = await modelOutput(input.trim());
+
+      res
+        .on("response.refusal.delta", (event) => {
+          setError((prev) => prev + event.delta);
+        })
+        .on("response.output_text.delta", (event) => {
+          setResponse((prev) => prev + event.delta);
+        })
+        .on("response.output_text.done", () => {
+          setStatus("done");
+        });
+    } catch (e) {
+      setStatus("error");
+      setError(e instanceof Error ? e.message : "Something went wrong.");
+    }
+  }, [input, status]);
+
   return (
-    <div className="flex min-h-screen items-center justify-center bg-zinc-50 font-sans dark:bg-black">
-      <main className="flex min-h-screen w-full max-w-3xl flex-col items-center justify-between py-32 px-16 bg-white dark:bg-black sm:items-start">
-        <Image
-          className="dark:invert"
-          src="/next.svg"
-          alt="Next.js logo"
-          width={100}
-          height={20}
-          priority
-        />
-        <div className="flex flex-col items-center gap-6 text-center sm:items-start sm:text-left">
-          <h1 className="max-w-xs text-3xl font-semibold leading-10 tracking-tight text-black dark:text-zinc-50">
-            To get started, edit the page.tsx file.
-          </h1>
-          <p className="max-w-md text-lg leading-8 text-zinc-600 dark:text-zinc-400">
-            Looking for a starting point or more instructions? Head over to{" "}
-            <a
-              href="https://vercel.com/templates?framework=next.js&utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-              className="font-medium text-zinc-950 dark:text-zinc-50"
-            >
-              Templates
-            </a>{" "}
-            or the{" "}
-            <a
-              href="https://nextjs.org/learn?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-              className="font-medium text-zinc-950 dark:text-zinc-50"
-            >
-              Learning
-            </a>{" "}
-            center.
+    <main className="min-h-dvh">
+      <div className="pointer-events-none fixed inset-0 -z-10 bg-[radial-gradient(1200px_800px_at_50%_-10%,hsl(var(--primary))_0%,transparent_55%)] opacity-[0.08]" />
+      <div className="mx-auto w-full max-w-3xl px-4 py-10 sm:py-14">
+        <header className="mb-8 space-y-2">
+          <div className="flex flex-wrap items-center gap-2">
+            <h1 className="text-2xl font-semibold tracking-tight sm:text-3xl">HITL Playground</h1>
+            <Badge variant="secondary">Streaming</Badge>
+          </div>
+          <p className="text-muted-foreground">
+            Paste a problem statement and get a streamed response. Use <kbd className="rounded-md border bg-muted px-1.5 py-0.5 text-xs">Ctrl</kbd>{" "}
+            + <kbd className="rounded-md border bg-muted px-1.5 py-0.5 text-xs">Enter</kbd> to submit.
           </p>
+        </header>
+
+        <div className="space-y-6">
+          <Card>
+            <CardHeader className="border-b">
+              <CardTitle>Prompt</CardTitle>
+              <CardDescription>What do you want the model to help with?</CardDescription>
+            </CardHeader>
+            <CardContent className="pt-4">
+              <Textarea
+                placeholder="Enter a problem…"
+                value={input}
+                onChange={(e) => setInput(e.target.value)}
+                onKeyDown={(e) => {
+                  if ((e.ctrlKey || e.metaKey) && e.key === "Enter") {
+                    e.preventDefault();
+                    void submit();
+                  }
+                }}
+                className="min-h-40 resize-y"
+              />
+              {error ? <p className="mt-3 text-sm text-destructive">{error}</p> : null}
+            </CardContent>
+            <CardFooter className="justify-between gap-2">
+              <Button variant="outline" onClick={clearAll} disabled={status === "streaming"}>
+                Clear
+              </Button>
+              <div className="flex items-center gap-2">
+                {status === "streaming" ? <Badge variant="secondary">Generating…</Badge> : null}
+                {status === "done" ? <Badge variant="outline">Done</Badge> : null}
+                {status === "error" ? <Badge variant="destructive">Error</Badge> : null}
+                <Button onClick={() => void submit()} disabled={!canSubmit}>
+                  {status === "streaming" ? "Working…" : "Submit"}
+                </Button>
+              </div>
+            </CardFooter>
+          </Card>
+
+          <Card>
+            <CardHeader className="border-b">
+              <CardTitle>Response</CardTitle>
+              <CardDescription>Streamed output appears here.</CardDescription>
+            </CardHeader>
+            <CardContent className="pt-4">
+              <pre className="min-h-40 whitespace-pre-wrap wrap-break-word rounded-lg border bg-muted/30 p-3 text-sm leading-relaxed">
+                {response || "Waiting for input…"}
+              </pre>
+            </CardContent>
+          </Card>
         </div>
-        <div className="flex flex-col gap-4 text-base font-medium sm:flex-row">
-          <a
-            className="flex h-12 w-full items-center justify-center gap-2 rounded-full bg-foreground px-5 text-background transition-colors hover:bg-[#383838] dark:hover:bg-[#ccc] md:w-[158px]"
-            href="https://vercel.com/new?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-            target="_blank"
-            rel="noopener noreferrer"
-          >
-            <Image
-              className="dark:invert"
-              src="/vercel.svg"
-              alt="Vercel logomark"
-              width={16}
-              height={16}
-            />
-            Deploy Now
-          </a>
-          <a
-            className="flex h-12 w-full items-center justify-center rounded-full border border-solid border-black/[.08] px-5 transition-colors hover:border-transparent hover:bg-black/[.04] dark:border-white/[.145] dark:hover:bg-[#1a1a1a] md:w-[158px]"
-            href="https://nextjs.org/docs?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-            target="_blank"
-            rel="noopener noreferrer"
-          >
-            Documentation
-          </a>
-        </div>
-      </main>
-    </div>
+      </div>
+    </main>
   );
 }
